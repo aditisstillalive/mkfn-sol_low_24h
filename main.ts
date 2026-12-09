@@ -73,22 +73,26 @@ function buildCall(snap: Snapshot): { line: string; why: Record<string, unknown>
   const d1 = toCandles(snap.d1);
   const now = Date.parse(snap.fetchedAt);
   const spot = h1[h1.length - 1].c;
-  const dAtr = atr(d1, 14);
   const done = d1.filter((d) => d.t + 86_400_000 <= now); // completed UTC days only
+  const dAtr = atr(done, 14); // review: the still-open day's partial range must not shrink the ATR
   const [prev, last] = done.slice(-2);
   const chainBroken = last.l < prev.l;
   const pools = done.slice(-7).filter((d) => d.l < spot && d.l >= spot - dAtr);
   const pool = pools.sort((a, b) => a.l - b.l)[0];
   const intraday = swingLows(h1, 6).filter((s) => s.l < spot).pop();
   const level = pool?.l ?? intraday?.l ?? spot - 0.6 * dAtr;
-  const call = Math.floor(level * 0.995 * 100) / 100;
+  const SWEEP = 0.005; // stop-runs print a little under the pool
+  const call = Math.floor(level * (1 - SWEEP) * 100) / 100;
   const event = CATALYSTS.find((c) => c.at > now && c.at - now < 86_400_000);
 
-  const lead = `SOL's 24h low: $${call.toFixed(2)}.`;
-  const crack = chainBroken ? ` ${fmtDay(last.t)} cracked the higher lows at $${last.l.toFixed(2)};` : "";
+  const $ = (x: number) => `$${x.toFixed(2)}`;
+  const lead = `SOL's 24h low: ${$(call)}.`;
+  const crack = chainBroken
+    ? ` ${fmtDay(last.t)} (${$(last.l)}) broke ${fmtDay(prev.t)}'s ${$(prev.l)} low;`
+    : "";
   const sweep = pool
-    ? ` ${event ? `${event.name} day` : "sellers"} run${event ? "s" : ""} the stops under the $${pool.l.toFixed(2)} ${fmtDay(pool.t)} low.`
-    : ` a stop-run ${(spot - call).toFixed(2)} under $${spot.toFixed(2)} spot.`;
+    ? ` ${event ? `${event.name} day` : "sellers"} sweep${event ? "s" : ""} ${SWEEP * 100}% under the ${$(pool.l)} ${fmtDay(pool.t)} low.`
+    : ` a stop-run ${(spot - call).toFixed(2)} under ${$(spot)} spot.`;
   const line = lead + crack + sweep;
   if (call >= spot || call < spot - 1.2 * dAtr) throw new Error(`call ${call} outside a reachable day from ${spot}`);
   return { line, why: { fetchedAt: snap.fetchedAt, spot, dailyAtr14: dAtr, chainBroken, prev, last, pool, event, call } };
